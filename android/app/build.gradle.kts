@@ -6,25 +6,31 @@ plugins {
 
 import java.io.ByteArrayOutputStream
 
-val gitCommitCount: Int = try {
-    ByteArrayOutputStream().use { baos ->
-        project.exec {
-            commandLine("git", "-C", project.rootDir.parent, "rev-list", "--count", "HEAD")
-            standardOutput = baos
-        }
-        baos.toString().trim().toInt()
-    }
-} catch (_: Exception) { 1 }
+// Versioning comes from CI (reeds/ci-pipelines android-version.yml) via
+// VERSION_CODE/VERSION_NAME, or from git for a local build. NO constant
+// fallback: versionCode=1 is permanently un-installable over a real install.
+val providedVersionCode: Int? = (System.getenv("VERSION_CODE") ?: project.findProperty("versionCode")?.toString())?.toIntOrNull()
+val providedVersionName: String? = System.getenv("VERSION_NAME") ?: project.findProperty("versionName")?.toString()
 
-val gitCommitHash: String = try {
+fun gitOut(vararg args: String): String {
     ByteArrayOutputStream().use { baos ->
         project.exec {
-            commandLine("git", "-C", project.rootDir.parent, "rev-parse", "--short", "HEAD")
+            commandLine("git", "-C", project.rootDir.parent, *args)
             standardOutput = baos
         }
-        baos.toString().trim()
+        return baos.toString().trim()
     }
-} catch (_: Exception) { "unknown" }
+}
+
+val gitCommitCount: Int = providedVersionCode ?: try {
+    val n = gitOut("rev-list", "--count", "HEAD").toInt()
+    check(n >= 2) { "git commit count $n < 2 - shallow clone? use fetch-depth: 0" }
+    n
+} catch (e: Exception) {
+    throw IllegalStateException("versionCode derivation failed (pass -PversionCode or check out full history)", e)
+}
+
+val gitCommitHash: String = try { gitOut("rev-parse", "--short=8", "HEAD") } catch (_: Exception) { "unknown" }
 
 // ── Release signing (CI-provided env; local builds stay unsigned) ──
 val ksFile = System.getenv("ANDROID_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
@@ -53,7 +59,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = gitCommitCount
-        versionName = "1.0.$gitCommitCount-$gitCommitHash"
+        versionName = providedVersionName ?: "1.0.$gitCommitCount-$gitCommitHash"
 
         // Bundled Cloudflare Access service token (proto.ffilt.us ONLY — the
         // dedicated Access app scopes this token to that one hostname).

@@ -9,13 +9,23 @@ on:
   workflow_dispatch:
 
 jobs:
+  # The ONLY place versionCode/versionName are decided (git height, optional
+  # v<major>.<minor> tags, store monotonic floor).
+  version:
+    uses: reeds/ci-pipelines/.gitea/workflows/android-version.yml@main
+    with:
+      package: com.reedsutliff.protoapp
+
   build:
+    needs: version
     runs-on: [android]
     container:
       image: cimg/android:2026.07-node
       options: --user root -v gradle-cache:/root/.gradle
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install pyyaml (cimg image lacks it)
         run: |
@@ -41,6 +51,9 @@ jobs:
           ls -l /tmp/keystore.jks
 
       - name: Build + sign release APK
+        env:
+          VERSION_CODE: ${{ needs.version.outputs.version_code }}
+          VERSION_NAME: ${{ needs.version.outputs.version_name }}
         run: |
           UI_URL=$(python3 -c "import yaml; print(yaml.safe_load(open('app-manifest.yaml'))['apk']['extraProps']['protoUiUrl'])")
           TELEMETRY_URL=$(python3 -c "import yaml; print(yaml.safe_load(open('app-manifest.yaml'))['apk']['extraProps'].get('telemetryUrl', 'https://telemetry.ffilt.us/'))")
