@@ -49,6 +49,12 @@ jobs:
           echo "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/keystore.jks
           chmod 600 /tmp/keystore.jks
           ls -l /tmp/keystore.jks
+          # Without these exports build.gradle.kts silently emits an
+          # app-release-unsigned.apk with a green BUILD SUCCESSFUL.
+          echo "ANDROID_KEYSTORE_FILE=/tmp/keystore.jks" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_ALIAS=${{ secrets.ANDROID_KEY_ALIAS }}" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_PASSWORD=${{ secrets.ANDROID_KEY_PASSWORD }}" >> "$GITHUB_ENV"
 
       - name: Build + sign release APK
         env:
@@ -66,8 +72,11 @@ jobs:
 
       - name: Verify signature
         run: |
+          set -e
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
-          APK=$(find android/app/build/outputs -name "*.apk" -path "*release*" | head -1)
+          # Never pick the unsigned output: prefer a signed release APK.
+          APK=$(find android/app/build/outputs -name "*.apk" -path "*release*" ! -name "*unsigned*" | head -1)
+          [ -n "$APK" ] || { echo "::error::no signed release APK produced"; exit 1; }
           echo "APK=$APK"
           "$APKSIGNER" verify --print-certs "$APK" | head -6
 
@@ -76,5 +85,5 @@ jobs:
           APPSTORE_PUBLISH_TOKEN: ${{ secrets.APPSTORE_PUBLISH_TOKEN }}
           APPSTORE_URL: http://apps.ffilt.us
         run: |
-          APK=$(find android/app/build/outputs -name "*.apk" -path "*release*" | head -1)
+          APK=$(find android/app/build/outputs -name "*.apk" -path "*release*" ! -name "*unsigned*" | head -1)
           python3 scripts/ci-publish-apk.py "$APK"
